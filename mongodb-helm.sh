@@ -4,8 +4,8 @@
 #
 # Works with Helm 3.13+ and Helm 4. Every action is a thin wrapper around one
 # or two helm/kubectl commands, and the script prints each command (prefixed
-# with "+") before running it, so you can always see what Helm is being asked
-# to do and repeat it by hand.
+# with "+") before running it - long commands one flag per line - so you can
+# always see what Helm is being asked to do and repeat it by hand.
 #
 # Reading order for students:
 #   1. Defaults and usage()        - what can be configured
@@ -182,7 +182,6 @@ TEST_POD="$RELEASE_NAME-test-connection"
 # kubectl/helm command prefixes; filled in by cluster() once the context is known.
 KC=(kubectl)   # cluster-scoped kubectl (no namespace)
 K=(kubectl)    # namespaced kubectl
-H=(helm)       # namespaced helm
 ROLLBACK_FLAG=--atomic
 
 # ----------------------------------------------------------------------------
@@ -192,9 +191,23 @@ ROLLBACK_FLAG=--atomic
 # Print a command the way you would type it.
 echo_cmd() {
   $QUIET && return 0
-  printf '%s' "$1" >&2; shift
-  printf ' %q' "$@" >&2
-  printf '\n' >&2
+  local prefix=$1 out arg quoted
+  shift
+  out=$(printf ' %q' "$@")
+  # Short commands stay on one line. Long ones are printed one flag per line
+  # with a trailing backslash, so they are easy to read and still paste-able.
+  if (( ${#prefix} + ${#out} > 90 )); then
+    out=''
+    for arg in "$@"; do
+      quoted=$(printf '%q' "$arg")
+      if [[ "$arg" == -* && "$arg" != --install ]]; then
+        out+=$' \\\n    '"$quoted"
+      else
+        out+=" $quoted"
+      fi
+    done
+  fi
+  printf '%s%s\n' "$prefix" "$out" >&2
 }
 
 # x:   print, then run (read-only commands and commands with their own dry run).
@@ -228,7 +241,11 @@ cluster() {
   fi
   KC=(kubectl --context "$CONTEXT")
   K=(kubectl --context "$CONTEXT" -n "$NAMESPACE")
-  H=(helm --kube-context "$CONTEXT" -n "$NAMESPACE")
+  # The same target as trailing flags, for the commands the script prints:
+  # "helm upgrade ... --kube-context X -n Y" reads better than flags first.
+  KCF=(--context "$CONTEXT")
+  KF=(--context "$CONTEXT" -n "$NAMESPACE")
+  HF=(--kube-context "$CONTEXT" -n "$NAMESPACE")
   CLUSTER_READY=1
   # Fail early with one clear line instead of a wall of kubectl errors when the
   # context points at a cluster that is deleted, stopped or behind a VPN.
@@ -249,10 +266,10 @@ chart_check() {
 
 namespace() {
   cluster
-  if $DRY_RUN; then run "${KC[@]}" create namespace "$NAMESPACE"; return; fi
+  if $DRY_RUN; then run kubectl create namespace "$NAMESPACE" "${KCF[@]}"; return; fi
   local found
   found=$("${KC[@]}" get namespace "$NAMESPACE" --ignore-not-found -o name)
-  if [[ -n "$found" ]]; then log "Namespace $NAMESPACE already exists"; else x "${KC[@]}" create namespace "$NAMESPACE"; fi
+  if [[ -n "$found" ]]; then log "Namespace $NAMESPACE already exists"; else x kubectl create namespace "$NAMESPACE" "${KCF[@]}"; fi
 }
 
 # Confirms the Secret exists and both keys are non-empty. Values are never printed.
@@ -319,13 +336,13 @@ ensure_stopped() {
 }
 
 destroy() {
-  run "${H[@]}" uninstall "$RELEASE_NAME" --ignore-not-found --wait --timeout "$HELM_TIMEOUT"
+  run helm uninstall "$RELEASE_NAME" --ignore-not-found --wait --timeout "$HELM_TIMEOUT" "${HF[@]}"
   # Hook resources (the helm test pod) are not part of the release, so
   # helm uninstall leaves them behind. Remove a leftover test pod explicitly.
-  run "${K[@]}" delete pod "$TEST_POD" --ignore-not-found
+  run kubectl delete pod "$TEST_POD" --ignore-not-found "${KF[@]}"
 }
-destroy_secret() { run "${K[@]}" delete secret "$SECRET_NAME" --ignore-not-found; }
-destroy_data()   { run "${K[@]}" delete pvc "$PVC" --ignore-not-found; }
+destroy_secret() { run kubectl delete secret "$SECRET_NAME" --ignore-not-found "${KF[@]}"; }
+destroy_data()   { run kubectl delete pvc "$PVC" --ignore-not-found "${KF[@]}"; }
 
 # ----------------------------------------------------------------------------
 # 5. Actions
@@ -335,7 +352,7 @@ case "$ACTION" in
     helm_setup; cluster
     log "Helm $HELM_VERSION (failure flag: $ROLLBACK_FLAG)"
     x kubectl version --client
-    x "${KC[@]}" get storageclass || warn 'Cannot list StorageClasses; ask your administrator for the class name'
+    x kubectl get storageclass "${KCF[@]}" || warn 'Cannot list StorageClasses; ask your administrator for the class name'
     if [[ -f "$CHART_PATH/Chart.yaml" ]]; then log "Chart found: $CHART_PATH"; else warn "Chart not found: $CHART_PATH"; fi
     if [[ -f "$VALUES_FILE" ]]; then log "Values file found: $VALUES_FILE"; else warn "Values file not found: $VALUES_FILE"; fi
     ;;
@@ -376,24 +393,24 @@ case "$ACTION" in
       MODE=(--wait "$ROLLBACK_FLAG" --timeout "$HELM_TIMEOUT")
     fi
     case "$ACTION" in
-      install) x "${H[@]}" install "$RELEASE_NAME" "$CHART" "${V[@]}" "${MODE[@]}" ;;
-      deploy)  x "${H[@]}" upgrade --install "$RELEASE_NAME" "$CHART" "${V[@]}" "${MODE[@]}" --history-max 10 ;;
-      upgrade) x "${H[@]}" upgrade "$RELEASE_NAME" "$CHART" "${V[@]}" "${MODE[@]}" --history-max 10 ;;
+      install) x helm install "$RELEASE_NAME" "$CHART" "${V[@]}" "${MODE[@]}" "${HF[@]}" ;;
+      deploy)  x helm upgrade --install "$RELEASE_NAME" "$CHART" "${V[@]}" "${MODE[@]}" --history-max 10 "${HF[@]}" ;;
+      upgrade) x helm upgrade "$RELEASE_NAME" "$CHART" "${V[@]}" "${MODE[@]}" --history-max 10 "${HF[@]}" ;;
     esac
     ;;
 
   validate)
     helm_setup; cluster; validate_secret
-    x "${H[@]}" status "$RELEASE_NAME"
-    x "${K[@]}" rollout status "statefulset/$RELEASE_NAME" --timeout="$HELM_TIMEOUT"
-    x "${K[@]}" get pods,svc,sts,pvc -l "app.kubernetes.io/instance=$RELEASE_NAME"
-    x "${K[@]}" get pvc "$PVC"
+    x helm status "$RELEASE_NAME" "${HF[@]}"
+    x kubectl rollout status "statefulset/$RELEASE_NAME" --timeout="$HELM_TIMEOUT" "${KF[@]}"
+    x kubectl get pods,svc,sts,pvc -l "app.kubernetes.io/instance=$RELEASE_NAME" "${KF[@]}"
+    x kubectl get pvc "$PVC" "${KF[@]}"
     ;;
 
-  status|history) helm_setup; cluster; x "${H[@]}" "$ACTION" "$RELEASE_NAME" ;;
-  values)         helm_setup; cluster; x "${H[@]}" get values "$RELEASE_NAME" --all ;;
-  manifest)       helm_setup; cluster; x "${H[@]}" get manifest "$RELEASE_NAME" ;;
-  logs)           cluster; x "${K[@]}" logs "$POD" --tail=100 ;;
+  status|history) helm_setup; cluster; x helm "$ACTION" "$RELEASE_NAME" "${HF[@]}" ;;
+  values)         helm_setup; cluster; x helm get values "$RELEASE_NAME" --all "${HF[@]}" ;;
+  manifest)       helm_setup; cluster; x helm get manifest "$RELEASE_NAME" "${HF[@]}" ;;
+  logs)           cluster; x kubectl logs "$POD" --tail=100 "${KF[@]}" ;;
 
   test)
     # Runs inside the MongoDB pod, so the password never leaves the cluster:
@@ -417,14 +434,14 @@ case "$ACTION" in
     # Runs templates/tests/test-connection.yaml: a pod that connects through
     # the Service, proving DNS, the Service selector and authentication.
     helm_setup; cluster
-    x "${H[@]}" test "$RELEASE_NAME" --timeout "$HELM_TIMEOUT"
+    x helm test "$RELEASE_NAME" --timeout "$HELM_TIMEOUT" "${HF[@]}"
     ;;
 
   rollback)
     helm_setup; cluster
     ARGS=(rollback "$RELEASE_NAME")             # no revision = previous revision
     [[ -z "$REVISION" ]] || ARGS+=("$REVISION")
-    run "${H[@]}" "${ARGS[@]}" --wait --timeout "$HELM_TIMEOUT" --cleanup-on-fail
+    run helm "${ARGS[@]}" --wait --timeout "$HELM_TIMEOUT" --cleanup-on-fail "${HF[@]}"
     ;;
 
   destroy)
