@@ -1,0 +1,47 @@
+# An Argo CD Application: "keep this cluster namespace equal to this Git path".
+# Apply with: ./mongodb-helm.sh argocd-app
+#
+# Argo CD renders the chart with "helm template" and applies the result itself.
+# It does not create a Helm release, so "helm list" will not show MongoDB.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mongodb
+  namespace: argocd                 # Applications live in Argo CD's namespace
+  finalizers:
+    # Deleting this Application also deletes the resources it created.
+    # (The PVC survives: the StatefulSet controller created it, not Argo CD.)
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  # WHAT to deploy: a chart in a Git repository.
+  source:
+    repoURL: https://github.com/alpfr/mongodb-helm-project-locally.git   # use your fork to push changes
+    targetRevision: main            # branch, tag or commit
+    path: charts/mongodb            # the chart directory inside the repository
+    helm:
+      releaseName: mongodb
+      skipTests: true               # do not apply the "helm test" hook pod
+      # Same idea as "-f": paths are relative to the chart directory.
+      valueFiles:
+        - ../../environments/values-dev.yaml
+      # Same idea as "--set": highest precedence.
+      parameters:
+        - name: fullnameOverride
+          value: mongodb
+        - name: auth.existingSecret
+          value: mongodb-secret     # created by ./mongodb-helm.sh create-secret
+        - name: persistence.storageClass
+          value: local-path         # match the class you used in Lab 5
+
+  # WHERE to deploy it.
+  destination:
+    server: https://kubernetes.default.svc   # the cluster Argo CD runs in
+    namespace: mongodb
+
+  # HOW to keep it in sync.
+  syncPolicy:
+    automated:
+      prune: true                   # delete resources that were removed from Git
+      selfHeal: true                # undo manual changes made in the cluster

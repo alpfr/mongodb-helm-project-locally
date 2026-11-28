@@ -19,6 +19,7 @@ and repeat every command by hand.
 | `charts/mongodb/` | The MongoDB chart: StatefulSet, Services, ConfigMap, test hook |
 | `environments/` | Per-environment values: `dev` (Longhorn), `test` (EBS gp3), `prod` baseline |
 | `seed/seed-data.js` | Sample data: customers, products and orders |
+| `argocd/` | Argo CD install values and the Application manifest for the GitOps lab |
 
 ## Prerequisites
 
@@ -51,6 +52,25 @@ chmod +x mongodb-helm.sh
 
 Run `./mongodb-helm.sh --help` for every action and option. Add `--dry-run` to
 any changing action to see what it would do first.
+
+## GitOps with Argo CD (Lab 10)
+
+The same chart can be deployed by Argo CD from this repository instead of by
+hand with Helm. Argo CD is installed with Helm, then one Application manifest
+tells it to keep the `mongodb` namespace equal to `charts/mongodb` in Git.
+
+```bash
+./mongodb-helm.sh argocd-install   # helm repo add + helm upgrade --install argo/argo-cd
+./mongodb-helm.sh argocd-ui        # UI on http://localhost:8080 (second terminal)
+./mongodb-helm.sh destroy          # remove the Helm release; Secret and data are kept
+./mongodb-helm.sh argocd-app       # apply argocd/application.yaml
+./mongodb-helm.sh argocd-status
+```
+
+Before applying, set `persistence.storageClass` in `argocd/application.yaml`
+to your cluster's class, and point `repoURL` at your own fork if you want to
+push changes. The lab install of Argo CD is not hardened (plain HTTP, default
+admin account); use it on a private lab cluster only.
 
 ## Settings
 

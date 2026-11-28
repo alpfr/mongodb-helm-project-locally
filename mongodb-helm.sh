@@ -36,6 +36,14 @@ CONTEXT=${CONTEXT:-}
 STORAGE_CLASS=${STORAGE_CLASS:-}
 STORAGE_SIZE=${STORAGE_SIZE:-}
 SEED_FILE=${SEED_FILE:-$ROOT/seed/seed-data.js}
+# Argo CD (Lab 10)
+ARGOCD_NAMESPACE=${ARGOCD_NAMESPACE:-argocd}
+ARGOCD_RELEASE=argocd           # the chart names its Services after this release
+ARGOCD_CHART_VERSION=${ARGOCD_CHART_VERSION:-}   # empty = latest chart version
+ARGOCD_VALUES=${ARGOCD_VALUES:-$ROOT/argocd/values-argocd.yaml}
+ARGOCD_APP_FILE=${ARGOCD_APP_FILE:-$ROOT/argocd/application.yaml}
+ARGOCD_APP=${ARGOCD_APP:-mongodb}
+ARGOCD_PORT=${ARGOCD_PORT:-8080}
 REVISION=${REVISION:-}          # empty = roll back to the previous revision
 DRY_RUN=false
 YES=false
@@ -45,7 +53,7 @@ QUIET=false
 USERNAME_KEY=mongodb-root-username
 PASSWORD_KEY=mongodb-root-password
 
-ACTIONS=' preflight create-chart namespace create-secret validate-secret lint template show package install deploy upgrade validate values manifest test helm-test seed status history logs rollback destroy destroy-secret destroy-data destroy-all '
+ACTIONS=' preflight create-chart namespace create-secret validate-secret lint template show package install deploy upgrade validate values manifest test helm-test seed status history logs rollback destroy destroy-secret destroy-data destroy-all argocd-install argocd-ui argocd-app argocd-status argocd-app-delete argocd-uninstall '
 
 usage() {
   cat <<'HELP'
@@ -85,6 +93,14 @@ Change and remove
   destroy-data     Delete the PVC  (release must be uninstalled; data loss)
   destroy-all      Uninstall, then delete PVC and Secret; namespace is kept
 
+GitOps with Argo CD (Lab 10)
+  argocd-install     helm repo add + helm upgrade --install argo/argo-cd
+  argocd-ui          Port-forward the Argo CD UI to http://localhost:8080
+  argocd-app         Apply argocd/application.yaml (Argo CD deploys MongoDB)
+  argocd-status      Show the Application's sync and health status
+  argocd-app-delete  Delete the Application and the resources it manages
+  argocd-uninstall   helm uninstall Argo CD
+
 Options
   --namespace NAME     --release NAME       --secret NAME
   --env dev|test|prod  --source local|package
@@ -97,7 +113,9 @@ Options
 
 Environment overrides: CHART_PATH, PACKAGE_DIR, VALUES_FILE, RELEASE_NAME,
 NAMESPACE, SECRET_NAME, ENVIRONMENT, CHART_VERSION, SOURCE, CONTEXT,
-HELM_TIMEOUT, STORAGE_CLASS, STORAGE_SIZE, REVISION, SEED_FILE.
+HELM_TIMEOUT, STORAGE_CLASS, STORAGE_SIZE, REVISION, SEED_FILE,
+ARGOCD_NAMESPACE, ARGOCD_CHART_VERSION, ARGOCD_VALUES, ARGOCD_APP_FILE,
+ARGOCD_APP, ARGOCD_PORT.
 
 Place this script in the project root (next to charts/ and environments/).
 Requires Bash, kubectl and Helm 3.13+ or Helm 4.
@@ -469,5 +487,57 @@ case "$ACTION" in
     confirm; destroy
     if ! $DRY_RUN; then ensure_stopped; fi
     destroy_data; destroy_secret
+    ;;
+
+  # ---- GitOps with Argo CD (Lab 10) -----------------------------------------
+  argocd-install)
+    # Argo CD is itself installed with Helm - this time from a chart
+    # repository on the internet instead of a local chart directory.
+    helm_setup; cluster
+    [[ -f "$ARGOCD_VALUES" ]] || die "Missing values file: $ARGOCD_VALUES"
+    ARGS=(upgrade --install "$ARGOCD_RELEASE" argo/argo-cd -f "$ARGOCD_VALUES")
+    [[ -z "$ARGOCD_CHART_VERSION" ]] || ARGS+=(--version "$ARGOCD_CHART_VERSION")
+    run helm repo add argo https://argoproj.github.io/argo-helm --force-update
+    run helm repo update argo
+    run helm "${ARGS[@]}" --create-namespace --wait --timeout "$HELM_TIMEOUT" --kube-context "$CONTEXT" -n "$ARGOCD_NAMESPACE"
+    log "Next: ./mongodb-helm.sh argocd-ui   (user admin; see the guide for the initial password)"
+    ;;
+
+  argocd-ui)
+    cluster
+    log "Argo CD UI: http://localhost:$ARGOCD_PORT  (press Ctrl+C to stop)"
+    x kubectl port-forward "svc/$ARGOCD_RELEASE-server" "$ARGOCD_PORT:80" --context "$CONTEXT" -n "$ARGOCD_NAMESPACE"
+    ;;
+
+  argocd-app)
+    helm_setup; cluster
+    [[ -f "$ARGOCD_APP_FILE" ]] || die "Missing Application manifest: $ARGOCD_APP_FILE"
+    if ! $DRY_RUN; then
+      validate_secret
+      # One owner per resource: hand over from the Helm CLI to Argo CD cleanly.
+      if helm status "$RELEASE_NAME" "${HF[@]}" >/dev/null 2>&1; then
+        die "Helm release $RELEASE_NAME still exists. Run: ./mongodb-helm.sh destroy  (the Secret and data are kept)"
+      fi
+    fi
+    run kubectl apply -f "$ARGOCD_APP_FILE" --context "$CONTEXT"
+    log "Argo CD now deploys MongoDB from Git. Watch it with: ./mongodb-helm.sh argocd-status"
+    ;;
+
+  argocd-status)
+    cluster
+    x kubectl get application "$ARGOCD_APP" --context "$CONTEXT" -n "$ARGOCD_NAMESPACE"
+    x kubectl get pods,svc,sts,pvc "${KF[@]}"
+    ;;
+
+  argocd-app-delete)
+    cluster; confirm
+    run kubectl delete application "$ARGOCD_APP" --ignore-not-found --context "$CONTEXT" -n "$ARGOCD_NAMESPACE"
+    log "Secret $SECRET_NAME and PVC $PVC are kept"
+    ;;
+
+  argocd-uninstall)
+    helm_setup; cluster; confirm
+    run helm uninstall "$ARGOCD_RELEASE" --ignore-not-found --wait --timeout "$HELM_TIMEOUT" --kube-context "$CONTEXT" -n "$ARGOCD_NAMESPACE"
+    log "The $ARGOCD_NAMESPACE namespace and the Argo CD CRDs are kept; remove them by hand if you want a clean cluster"
     ;;
 esac

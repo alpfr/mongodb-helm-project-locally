@@ -1,0 +1,15 @@
+# Values for the Argo CD chart (argo/argo-cd) - small, lab-only installation.
+# Used by: ./mongodb-helm.sh argocd-install
+# Not hardened: no TLS on the API server, no SSO, default admin account.
+
+# Skip components the labs do not use.
+dex:
+  enabled: false          # no single sign-on
+notifications:
+  enabled: false
+
+configs:
+  params:
+    # Serve plain HTTP so "kubectl port-forward" works without certificate
+    # warnings. Never do this on a shared or internet-facing cluster.
+    server.insecure: true
