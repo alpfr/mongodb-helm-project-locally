@@ -201,6 +201,7 @@ TEST_POD="$RELEASE_NAME-test-connection"
 KC=(kubectl)   # cluster-scoped kubectl (no namespace)
 K=(kubectl)    # namespaced kubectl
 ROLLBACK_FLAG=--atomic
+WAIT_FLAG=--wait
 
 # ----------------------------------------------------------------------------
 # 4. Helper functions
@@ -245,7 +246,13 @@ helm_setup() {
     die "Helm $version is too old; this script needs Helm 3.13+ or Helm 4"
   fi
   # Helm 4 renamed --atomic to --rollback-on-failure (the old flag is deprecated).
-  if (( major >= 4 )); then ROLLBACK_FLAG=--rollback-on-failure; fi
+  if (( major >= 4 )); then
+    ROLLBACK_FLAG=--rollback-on-failure
+    # Helm 4's default wait strategy ("watcher") can miss the moment a pod
+    # becomes Ready and then report "not ready ... context deadline exceeded"
+    # although everything is running. "legacy" is Helm 3's polling check.
+    WAIT_FLAG=--wait=legacy
+  fi
   HELM_VERSION=$version
 }
 
@@ -368,7 +375,7 @@ destroy_data()   { run kubectl delete pvc "$PVC" --ignore-not-found "${KF[@]}"; 
 case "$ACTION" in
   preflight)
     helm_setup; cluster
-    log "Helm $HELM_VERSION (failure flag: $ROLLBACK_FLAG)"
+    log "Helm $HELM_VERSION (wait flag: $WAIT_FLAG, failure flag: $ROLLBACK_FLAG)"
     x kubectl version --client
     x kubectl get storageclass "${KCF[@]}" || warn 'Cannot list StorageClasses; ask your administrator for the class name'
     if [[ -f "$CHART_PATH/Chart.yaml" ]]; then log "Chart found: $CHART_PATH"; else warn "Chart not found: $CHART_PATH"; fi
@@ -408,7 +415,7 @@ case "$ACTION" in
       validate_secret
       # --wait: succeed only when the pod is Ready. $ROLLBACK_FLAG: undo the
       # change automatically if it is not Ready within the timeout.
-      MODE=(--wait "$ROLLBACK_FLAG" --timeout "$HELM_TIMEOUT")
+      MODE=("$WAIT_FLAG" "$ROLLBACK_FLAG" --timeout "$HELM_TIMEOUT")
     fi
     case "$ACTION" in
       install) x helm install "$RELEASE_NAME" "$CHART" "${V[@]}" "${MODE[@]}" "${HF[@]}" ;;
@@ -459,7 +466,7 @@ case "$ACTION" in
     helm_setup; cluster
     ARGS=(rollback "$RELEASE_NAME")             # no revision = previous revision
     [[ -z "$REVISION" ]] || ARGS+=("$REVISION")
-    run helm "${ARGS[@]}" --wait --timeout "$HELM_TIMEOUT" --cleanup-on-fail "${HF[@]}"
+    run helm "${ARGS[@]}" "$WAIT_FLAG" --timeout "$HELM_TIMEOUT" --cleanup-on-fail "${HF[@]}"
     ;;
 
   destroy)
@@ -499,7 +506,7 @@ case "$ACTION" in
     [[ -z "$ARGOCD_CHART_VERSION" ]] || ARGS+=(--version "$ARGOCD_CHART_VERSION")
     run helm repo add argo https://argoproj.github.io/argo-helm --force-update
     run helm repo update argo
-    run helm "${ARGS[@]}" --create-namespace --wait --timeout "$HELM_TIMEOUT" --kube-context "$CONTEXT" -n "$ARGOCD_NAMESPACE"
+    run helm "${ARGS[@]}" --create-namespace "$WAIT_FLAG" --timeout "$HELM_TIMEOUT" --kube-context "$CONTEXT" -n "$ARGOCD_NAMESPACE"
     log "Next: ./mongodb-helm.sh argocd-ui   (user admin; see the guide for the initial password)"
     ;;
 
