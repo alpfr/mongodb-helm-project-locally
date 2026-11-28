@@ -1,0 +1,11 @@
+MongoDB release "{{ .Release.Name }}" (chart {{ .Chart.Name }}-{{ .Chart.Version }}, revision {{ .Release.Revision }}) is in namespace "{{ .Release.Namespace }}".
+
+In-cluster address:
+  {{ include "mongodb.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}
+
+Root credentials are read from the existing Secret "{{ .Values.auth.existingSecret }}" (never from chart values).
+
+Next steps:
+  helm status {{ .Release.Name }} -n {{ .Release.Namespace }}
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+  kubectl -n {{ .Release.Namespace }} get pods,svc,pvc -l app.kubernetes.io/instance={{ .Release.Name }}

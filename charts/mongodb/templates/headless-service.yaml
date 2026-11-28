@@ -1,0 +1,17 @@
+# Headless Service (clusterIP: None): required by the StatefulSet and gives
+# each pod its own DNS name, e.g. mongodb-0.mongodb-headless.<namespace>.svc
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "mongodb.fullname" . }}-headless
+  labels:
+    {{- include "mongodb.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  ports:
+    - name: mongodb
+      port: {{ .Values.service.port }}
+      targetPort: mongodb
+      protocol: TCP
+  selector:
+    {{- include "mongodb.selectorLabels" . | nindent 4 }}

@@ -1,0 +1,60 @@
+# values.yaml - the chart's defaults and its public interface.
+# Override per environment with -f environments/values-<env>.yaml,
+# or per command with --set / --set-string (highest precedence).
+
+# This chart deploys a standalone instance; more than 1 replica is rejected.
+replicaCount: 1
+
+image:
+  repository: mongo
+  tag: "8.0"              # pin a tested tag; never use "latest"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""      # mongodb-helm.sh sets this to the release name
+
+auth:
+  # Credentials are NOT chart values. The chart only references a Secret that
+  # already exists in the namespace (see: ./mongodb-helm.sh create-secret).
+  existingSecret: mongodb-secret
+  usernameKey: mongodb-root-username
+  passwordKey: mongodb-root-password
+  database: applicationdb
+
+service:
+  type: ClusterIP
+  port: 27017
+
+persistence:
+  storageClass: ""        # "" = the cluster's default StorageClass
+  size: 10Gi
+  accessMode: ReadWriteOnce
+  mountPath: /data/db     # keep equal to config.storage.dbPath
+
+# Rendered into mongod.conf by templates/configmap.yaml.
+config:
+  storage:
+    dbPath: /data/db
+  net:
+    port: 27017
+    bindIpAll: true
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+
+# The official image runs MongoDB as UID/GID 999.
+# On OpenShift, set both blocks to {} and let the SCC assign the IDs.
+podSecurityContext:
+  fsGroup: 999
+securityContext:
+  runAsUser: 999
+  runAsGroup: 999
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+
+terminationGracePeriodSeconds: 60

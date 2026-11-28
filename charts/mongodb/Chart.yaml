@@ -1,0 +1,7 @@
+# Chart.yaml - the chart's identity card.
+apiVersion: v2            # v2 = Helm 3 and later
+name: mongodb
+description: Standalone MongoDB for development and test (teaching chart)
+type: application
+version: 0.1.0            # chart version: bump on every chart change (SemVer)
+appVersion: "8.0"         # version of the software the chart deploys

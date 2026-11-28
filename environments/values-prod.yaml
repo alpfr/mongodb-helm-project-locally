@@ -1,0 +1,13 @@
+# Production BASELINE only. This chart is a standalone instance: before any
+# production use add backups, TLS, restricted application users and a
+# replica-set design.
+persistence:
+  storageClass: ""       # set explicitly for the target cluster
+  size: 50Gi
+
+resources:
+  requests:
+    cpu: "1"
+    memory: 2Gi
+  limits:
+    memory: 4Gi

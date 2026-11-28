@@ -1,0 +1,11 @@
+# Development (RKE2 / Longhorn). Only the differences from charts/mongodb/values.yaml.
+persistence:
+  storageClass: longhorn
+  size: 5Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi

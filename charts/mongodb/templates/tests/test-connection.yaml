@@ -1,0 +1,62 @@
+# Run with: helm test <release>   (or ./mongodb-helm.sh helm-test)
+# The "helm.sh/hook: test" annotation makes this a hook: it is NOT created by
+# install/upgrade, only when "helm test" is run. It connects through the
+# Service, so it checks DNS, the Service selector and authentication.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "mongodb.fullname" . }}-test-connection
+  labels:
+    # Deliberately not the selector labels: this pod must not become a
+    # Service endpoint.
+    helm.sh/chart: {{ include "mongodb.chart" . }}
+    app.kubernetes.io/component: test
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.podSecurityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: mongosh
+      image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      {{- with .Values.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      env:
+        - name: HOME
+          value: /tmp
+        - name: MONGODB_HOST
+          value: {{ include "mongodb.fullname" . }}
+        - name: MONGODB_PORT
+          value: {{ .Values.service.port | quote }}
+        - name: MONGODB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.auth.existingSecret }}
+              key: {{ .Values.auth.usernameKey }}
+        - name: MONGODB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.auth.existingSecret }}
+              key: {{ .Values.auth.passwordKey }}
+      command:
+        - sh
+        - -ec
+        - |
+          mongosh --quiet --host "$MONGODB_HOST" --port "$MONGODB_PORT" --eval '
+            const a = db.getSiblingDB("admin");
+            if (!a.auth(process.env.MONGODB_USERNAME, process.env.MONGODB_PASSWORD)) quit(1);
+            if (a.runCommand({ ping: 1 }).ok !== 1) quit(1);
+            print("helm test: authentication and ping through the Service succeeded");
+          '
